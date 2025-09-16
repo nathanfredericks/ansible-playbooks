@@ -1,0 +1,33 @@
+---
+- name: Update and upgrade all apt packages
+  hosts: all
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Refresh apt cache (valid 1h)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Full upgrade (dist-upgrade)
+      ansible.builtin.apt:
+        upgrade: dist
+
+    - name: Autoremove unused deps
+      ansible.builtin.apt:
+        autoremove: true
+
+    - name: Autoclean package cache
+      ansible.builtin.apt:
+        autoclean: true
+
+    - name: Check if reboot required
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: reboot_flag
+
+    - name: Reboot if required
+      ansible.builtin.reboot:
+        reboot_timeout: 1800
+      when: reboot_flag.stat.exists
