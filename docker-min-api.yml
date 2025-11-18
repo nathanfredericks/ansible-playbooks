@@ -1,0 +1,59 @@
+---
+- name: Update Docker daemon.json with min-api-version
+  hosts: servers
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Check if /etc/docker/daemon.json exists
+      ansible.builtin.stat:
+        path: /etc/docker/daemon.json
+      register: daemon_json_stat
+
+    - name: Read existing daemon.json
+      ansible.builtin.slurp:
+        src: /etc/docker/daemon.json
+      register: daemon_json_content
+      when: daemon_json_stat.stat.exists
+
+    - name: Parse existing JSON and check for min-api-version
+      ansible.builtin.set_fact:
+        daemon_config: "{{ daemon_json_content.content | b64decode | from_json }}"
+        needs_update: "{{ (daemon_json_content.content | b64decode | from_json)['min-api-version'] is not defined }}"
+      when: daemon_json_stat.stat.exists
+
+    - name: Set needs_update for new file
+      ansible.builtin.set_fact:
+        needs_update: true
+        daemon_config: {}
+      when: not daemon_json_stat.stat.exists
+
+    - name: Update daemon_config with min-api-version
+      ansible.builtin.set_fact:
+        daemon_config: "{{ daemon_config | combine({'min-api-version': '1.24'}) }}"
+      when: needs_update | bool
+
+    - name: Write updated daemon.json
+      ansible.builtin.copy:
+        content: "{{ daemon_config | to_nice_json }}\n"
+        dest: /etc/docker/daemon.json
+        owner: root
+        group: root
+        mode: '0644'
+      when: needs_update | bool
+      register: daemon_json_updated
+
+    - name: Restart Docker service
+      ansible.builtin.systemd:
+        name: docker
+        state: restarted
+      when: daemon_json_updated is changed
+
+    - name: Display status message
+      ansible.builtin.debug:
+        msg: >-
+          {% if needs_update | bool %}
+          Docker daemon.json updated with min-api-version: 1.24 and Docker service restarted
+          {% else %}
+          min-api-version already exists in daemon.json - no changes made
+          {% endif %}
