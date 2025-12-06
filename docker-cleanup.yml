@@ -1,0 +1,59 @@
+---
+- name: Cleanup Docker images and volumes
+  hosts: servers
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Check if Docker is installed
+      ansible.builtin.command: docker --version
+      register: docker_check
+      ignore_errors: true
+      changed_when: false
+
+    - name: Do Docker cleanup
+      when: docker_check.rc == 0
+      block:
+        - name: Remove unused images
+          ansible.builtin.command: docker image prune -af
+          register: img_prune
+          changed_when: "'Total reclaimed space: 0B' not in img_prune.stdout"
+
+        - name: Remove unused volumes
+          ansible.builtin.command: docker volume prune -f
+          register: vol_prune
+          changed_when: "'Total reclaimed space: 0B' not in vol_prune.stdout"
+
+        - name: Get active container bind mounts
+          ansible.builtin.shell: |
+            {% raw %}
+            set -o pipefail
+            if [ -n "$(docker ps -q)" ]; then
+              docker inspect --format '{{ range .Mounts }}{{ if eq .Type "bind" }}{{ .Source }}{{println}}{{ end }}{{ end }}' $(docker ps -q) \
+              | grep '^/data/compose/' \
+              | awk -F/ '{print "/"$2"/"$3"/"$4}' \
+              | sort | uniq
+            fi
+            exit 0
+            {% endraw %}
+          args:
+            executable: /bin/bash
+          register: active_mounts
+          changed_when: false
+
+        - name: List directories in /data/compose
+          ansible.builtin.find:
+            paths: /data/compose
+            file_type: directory
+            recurse: false
+          register: compose_dirs
+
+        - name: Output orphaned directories in /data/compose
+          vars:
+            existing_paths: "{{ compose_dirs.files | map(attribute='path') | list }}"
+            mounted_paths: "{{ active_mounts.stdout_lines | default([]) }}"
+            extra_paths: "{{ existing_paths | difference(mounted_paths) }}"
+          ansible.builtin.debug:
+            msg: "{{ item }} is orphaned and can be removed."
+          loop: "{{ extra_paths }}"
+          when: extra_paths | length > 0
