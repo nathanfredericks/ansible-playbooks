@@ -1,0 +1,39 @@
+---
+- name: Clear all shell history
+  hosts: all
+  become: true
+  tasks:
+    - name: Find history files in /home
+      ansible.builtin.find:
+        paths: /home
+        file_type: file
+        hidden: true
+        recurse: true
+        depth: 2
+        patterns:
+          - ".bash_history"
+          - ".zsh_history"
+      register: user_history
+
+    - name: Find history files in /root
+      ansible.builtin.find:
+        paths: /root
+        file_type: file
+        hidden: true
+        recurse: false
+        patterns:
+          - ".bash_history"
+          - ".zsh_history"
+      register: root_history
+
+    - name: Delete user history files
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ user_history.files }}"
+
+    - name: Delete root history files
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ root_history.files }}"
